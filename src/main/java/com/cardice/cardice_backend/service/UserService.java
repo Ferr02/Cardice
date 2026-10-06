@@ -32,11 +32,20 @@ public class UserService {
     }
 
     public User updateUser(Integer id, User user) {
-        user.setId(id);
-        return userRepository.save(user);
+        User existingUser = userRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        existingUser.setUsername(user.getUsername());
+        existingUser.setEmail(user.getEmail());
+
+        return userRepository.save(existingUser);
     }
 
     public void deleteUser(Integer id) {
+        if (!userRepository.existsById(id)) {
+            throw new ResourceNotFoundException("User not found");
+        }
+
         userRepository.deleteById(id);
     }
 }

@@ -30,13 +30,22 @@ public class GameService {
     }
 
     public Game updateGame(Integer id, Game game) {
-        game.setId(id);
-        return gameRepository.save(game);
+        Game existingGame = gameRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Game not found"));
+
+        existingGame.setName(game.getName());
+
+        return gameRepository.save(existingGame);
     }
 
     public void deleteGame(Integer id) {
+        if (!gameRepository.existsById(id)) {
+            throw new ResourceNotFoundException("Game not found");
+        }
+
         gameRepository.deleteById(id);
     }
+
 
     
 }
