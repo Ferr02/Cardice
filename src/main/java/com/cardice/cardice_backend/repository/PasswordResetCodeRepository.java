@@ -1,0 +1,12 @@
+package com.cardice.cardice_backend.repository;
+
+import com.cardice.cardice_backend.model.PasswordResetCode;
+import com.cardice.cardice_backend.model.User;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.Optional;
+
+public interface PasswordResetCodeRepository extends JpaRepository<PasswordResetCode, Integer> {
+
+    Optional<PasswordResetCode> findByUser(User user);
+}
