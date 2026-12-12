@@ -4,7 +4,8 @@ import { Share } from '@capacitor/share'
 import { startPush, forgetPushDevice } from './push.js'
 import { t, initI18n } from './i18n.js'
 
-const API_URL = 'http://localhost:8080'
+// Backend: VITE_API_URL from .env.production when building the app; the local backend while developing.
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 const TOKEN_KEY = 'cardice_token'
 const CLAIM_KEY = 'cardice_claim' // invitation code waiting for the user to sign up or sign in
 

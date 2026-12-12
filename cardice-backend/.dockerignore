@@ -1,0 +1,13 @@
+# Què NO entra en la imatge (el mateix que .gcloudignore).
+.gcloudignore
+.git
+.gitignore
+.vscode/
+.idea/
+target/
+HELP.md
+
+# Dades privades: mai dins de la imatge. En producció van en Secret Manager.
+secrets.properties
+firebase-service-account.json
+*.env
