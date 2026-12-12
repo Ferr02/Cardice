@@ -37,13 +37,18 @@ public class GameService {
         this.bggService = bggService;
     }
 
-    /** Catàleg complet (per als suggeriments). */
+    /**
+     * Catàleg per als suggeriments: només jocs de BoardGameGeek. Els jocs propis no hi surten, perquè
+     * revelarien als altres usuaris el que algú ha escrit a la seua biblioteca.
+     */
     public List<Game> getCatalog() {
-        return gameRepository.findAllByOrderByNameAsc();
+        return gameRepository.findByBggIdIsNotNullOrderByNameAsc();
     }
 
+    /** Only BoardGameGeek games, like the catalog: an own game is not shown to anybody else. */
     public Game getGameById(Integer id) {
         return gameRepository.findById(id)
+                .filter(g -> g.getBggId() != null)
                 .orElseThrow(() -> new ResourceNotFoundException("Game not found"));
     }
 

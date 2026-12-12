@@ -9,6 +9,7 @@ import com.cardice.cardice_backend.dto.Dtos.UserSearchDto;
 import com.cardice.cardice_backend.exception.ApiException;
 import com.cardice.cardice_backend.exception.ResourceNotFoundException;
 import com.cardice.cardice_backend.model.Match;
+import com.cardice.cardice_backend.model.MatchPlayer;
 import com.cardice.cardice_backend.model.User;
 import com.cardice.cardice_backend.repository.AuthTokenRepository;
 import com.cardice.cardice_backend.repository.DeviceTokenRepository;
@@ -25,7 +26,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -84,6 +87,9 @@ public class UserService {
         String email = req.email().trim();
         if (!email.equalsIgnoreCase(me.getEmail())) {
             // The email is how a lost account is recovered, so changing it needs the password.
+            if (req.currentPassword() == null || req.currentPassword().isBlank()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Enter your current password to change your email");
+            }
             requirePassword(me, req.currentPassword());
             userRepository.findByEmailIgnoreCase(email)
                     .filter(other -> !other.getId().equals(me.getId()))
@@ -125,8 +131,9 @@ public class UserService {
     }
 
     /**
-     * Deletes the account and everything that hangs from it. Matches stay for the other players: the
-     * user is just removed from them, and a match nobody is left in is deleted.
+     * Deletes the account and everything that hangs from it. Matches stay for the other players with the
+     * same results: the user's place (and those of their guests) is kept as a deleted player. A match the
+     * user created passes to the best placed registered player left, and one with nobody left is deleted.
      */
     @Transactional
     public void deleteAccount(User current, String password) {
@@ -142,22 +149,35 @@ public class UserService {
         me.getGames().clear();
 
         for (Match match : matchRepository.findVisibleTo(me)) {
-            // The user leaves the match, and so do the guests they created.
-            match.getPlayers().removeIf(p ->
-                    (p.getUser() != null && p.getUser().getId().equals(me.getId()))
-                            || (p.getGuest() != null && p.getGuest().getOwner().getId().equals(me.getId())));
+            // The user's place and those of their guests stay, with their score and position.
+            for (MatchPlayer p : match.getPlayers()) {
+                if (p.getUser() != null && p.getUser().getId().equals(me.getId())) {
+                    p.setUser(null);
+                    p.setUserDeleted(true);
+                } else if (p.getGuest() != null && p.getGuest().getOwner().getId().equals(me.getId())) {
+                    p.setGuest(null);
+                    p.setGuestDeleted(true);
+                }
+            }
+            Optional<User> heir = match.getPlayers().stream()
+                    .filter(p -> p.getUser() != null)
+                    .min(Comparator.comparing((MatchPlayer p) ->
+                            p.getPosition() == null ? Integer.MAX_VALUE : p.getPosition()))
+                    .map(MatchPlayer::getUser);
             // A match with no registered user left is visible to nobody: drop it.
-            if (match.getPlayers().stream().noneMatch(p -> p.getUser() != null)) {
+            if (heir.isEmpty()) {
                 matchRepository.delete(match);
             } else {
-                if (match.getCreatedBy() != null && match.getCreatedBy().getId().equals(me.getId())) {
-                    match.setCreatedBy(null);
+                // Somebody must still be able to edit it.
+                if (match.getCreatedBy() == null || match.getCreatedBy().getId().equals(me.getId())) {
+                    match.setCreatedBy(heir.get());
                 }
                 matchRepository.save(match);
             }
         }
         // Everything that points at the user must be gone before the user itself is.
         matchRepository.flush();
+        // A guest can only be in matches its owner created, so the loop above already freed all of them.
         guestRepository.deleteByOwner(me);
         userRepository.flush();
 

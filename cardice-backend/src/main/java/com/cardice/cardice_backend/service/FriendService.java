@@ -47,6 +47,19 @@ public class FriendService {
                 .toList();
     }
 
+    /** Friends who have this BoardGameGeek game in their library. Nobody else's library is revealed. */
+    @Transactional(readOnly = true)
+    public List<UserDto> withGame(User current, Integer bggId) {
+        Set<Integer> ids = friendIds(current);
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return userRepository.findDistinctByIdInAndGames_BggId(ids, bggId).stream()
+                .map(UserDto::from)
+                .sorted(Comparator.comparing(u -> u.username().toLowerCase()))
+                .toList();
+    }
+
     @Transactional
     public void add(User current, Integer friendId) {
         if (current.getId().equals(friendId)) {

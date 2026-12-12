@@ -379,6 +379,24 @@ button.tile {
   font-weight: 700;
 }
 
+/* Requests waiting for an answer */
+.nav-icon { position: relative; }
+
+.nav-item.has-badge .nav-icon::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--orange);
+}
+
+/* The keyboard is up: the bar would cover the form */
+body.keyboard-open .bottom-nav { display: none; }
+
 @media (min-width: 600px) {
   .app-shell {
     border-right: 1px solid var(--border);
@@ -553,6 +571,12 @@ textarea:focus {
 .btn.danger {
   color: #c0392b;
   border-color: #f0cfcb;
+}
+
+.btn.danger-solid {
+  border-color: #c0392b;
+  background: #c0392b;
+  color: #fff;
 }
 
 .btn.small {
@@ -791,6 +815,41 @@ textarea:focus {
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.error { background: #c0392b; }
 
+/* ===== Confirmation dialog ===== */
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(23, 23, 28, 0.45);
+  z-index: 300;
+}
+
+.dialog {
+  width: min(100%, 400px);
+  padding: 22px;
+  display: grid;
+  gap: 18px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 18px 50px rgba(23, 23, 28, 0.25);
+}
+
+.dialog p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .panel {
   padding: 16px;
   display: grid;
@@ -881,6 +940,36 @@ button.game-open { cursor: pointer; }
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Friends who have the game */
+.owners { display: grid; gap: 10px; }
+.owners .section-title { margin: 0; }
+.owners p { margin: 0; }
+
+.owner-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px 4px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.avatar.small {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  font-size: 13px;
 }
 
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }

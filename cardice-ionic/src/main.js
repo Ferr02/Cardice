@@ -79,8 +79,11 @@ function fmtDate(iso) {
   return `${d}/${m}/${y}`
 }
 
-// A match player is either a registered user (p.user) or a guest of the match creator (p.guest).
-const playerName = p => (p.user ? p.user.username : p.guest ? p.guest.name : t('Guest (deleted)'))
+// A match player is a registered user (p.user), a guest of the match creator (p.guest), or a place whose
+// account (p.userDeleted) or guest was deleted afterwards.
+const removedName = p => (p.userDeleted ? t('Deleted player') : t('Guest (deleted)'))
+const playerName = p => (p.user ? p.user.username : p.guest ? p.guest.name : removedName(p))
+const playersLabel = n => (n === 1 ? t('1 player') : t('{n} players', { n }))
 const isMe = p => Boolean(p.user) && p.user.id === state.me.id
 const guestChip = () => `<span class="chip guest-chip">${t('Guest')}</span>`
 
@@ -138,6 +141,41 @@ async function api(path, { method = 'GET', body } = {}) {
   return type.includes('json') ? response.json() : null
 }
 
+// ---------- Confirmation dialog ----------
+
+// In-app replacement for confirm(): same look as the rest of the app. Resolves to true or false.
+let closeDialog = null
+
+function askConfirm(message, { okLabel = t('OK'), danger = false } = {}) {
+  closeDialog?.(false)
+  return new Promise(resolve => {
+    const overlay = document.createElement('div')
+    overlay.className = 'dialog-backdrop'
+    overlay.innerHTML = `
+      <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-text">
+        <p id="dialog-text">${esc(message)}</p>
+        <div class="dialog-actions">
+          <button class="btn" type="button" data-dialog="cancel">${t('Cancel')}</button>
+          <button class="btn ${danger ? 'danger-solid' : 'primary'}" type="button" data-dialog="ok">${esc(okLabel)}</button>
+        </div>
+      </div>
+    `
+    const finish = value => {
+      overlay.remove()
+      closeDialog = null
+      resolve(value)
+    }
+    closeDialog = finish
+    overlay.addEventListener('click', event => {
+      const button = event.target.closest('[data-dialog]')
+      if (button) finish(button.dataset.dialog === 'ok')
+      else if (event.target === overlay) finish(false)
+    })
+    document.body.appendChild(overlay)
+    overlay.querySelector('[data-dialog="ok"]').focus()
+  })
+}
+
 // Executa una acció i mostra l'error, si n'hi ha, en un avís.
 async function run(action) {
   try {
@@ -149,6 +187,7 @@ async function run(action) {
 
 function clearSession() {
   closeDetail()
+  closeDialog?.(false)
   localStorage.removeItem(TOKEN_KEY)
   Object.assign(state, {
     me: null, page: 'home', games: [], friends: [], guests: [], claims: [], matches: [], form: null, openFriend: null, userView: null
@@ -176,7 +215,9 @@ function renderAuth() {
       ${state.claimPreview ? `
         <div class="invite-banner">
           <strong>${t('{owner} invited you to take over the matches of {guest}.', { owner: esc(state.claimPreview.ownerName), guest: esc(state.claimPreview.guestName) })}</strong>
-          <small>${t('{n} matches so far. Create your account (or sign in) and {owner} will be asked to hand them over.', { n: state.claimPreview.matches, owner: esc(state.claimPreview.ownerName) })}</small>
+          <small>${state.claimPreview.matches === 1
+            ? t('1 match so far. Create your account (or sign in) and {owner} will be asked to hand it over.', { owner: esc(state.claimPreview.ownerName) })
+            : t('{n} matches so far. Create your account (or sign in) and {owner} will be asked to hand them over.', { n: state.claimPreview.matches, owner: esc(state.claimPreview.ownerName) })}</small>
         </div>
       ` : ''}
 
@@ -184,12 +225,14 @@ function renderAuth() {
         ${login ? `
           <label class="field">
             <span>${t('Username or email')}</span>
-            <input name="identifier" autocomplete="username" required />
+            <input name="identifier" autocomplete="username" autocapitalize="none" autocorrect="off"
+              spellcheck="false" required />
           </label>
         ` : `
           <label class="field">
             <span>${t('Username')}</span>
-            <input name="username" autocomplete="username" minlength="3" maxlength="30" required />
+            <input name="username" autocomplete="username" autocapitalize="none" autocorrect="off"
+              spellcheck="false" minlength="3" maxlength="30" required />
           </label>
           <label class="field">
             <span>${t('Email')}</span>
@@ -282,11 +325,12 @@ async function submitAuth(form) {
   const data = Object.fromEntries(new FormData(form))
   const login = state.authMode === 'login'
 
+  // Phone keyboards often add a space after a suggested word: it is not part of the name.
   const result = await api(login ? '/auth/login' : '/auth/register', {
     method: 'POST',
     body: login
-      ? { identifier: data.identifier, password: data.password }
-      : { username: data.username, email: data.email, password: data.password }
+      ? { identifier: data.identifier.trim(), password: data.password }
+      : { username: data.username.trim(), email: data.email.trim(), password: data.password }
   })
 
   localStorage.setItem(TOKEN_KEY, result.token)
@@ -363,16 +407,43 @@ async function showPage(page) {
 
   content().innerHTML = `<p class="muted center">${t('Loading...')}</p>`
 
+  if (page !== 'friends') refreshClaimBadge() // Friends loads the requests itself
+
   try {
     await renderers[page](() => id === navId)
   } catch (error) {
     if (id !== navId) return
+    // The session ended while loading: the sign-in screen is already showing, so just say why.
+    if (!content()) {
+      toast(error.message, true)
+      return
+    }
     content().innerHTML = `
       <section class="page">
         <p class="error-text">${esc(error.message)}</p>
         <button class="btn" type="button" data-page="${esc(page)}">${t('Try again')}</button>
       </section>
     `
+  }
+}
+
+// Dot on the Friends tab while somebody is waiting for an answer to a guest claim.
+function showClaimBadge() {
+  const item = document.querySelector('.nav-item[data-page="friends"]')
+  if (!item) return
+  const n = state.claims.length
+  item.classList.toggle('has-badge', n > 0)
+  if (n > 0) item.setAttribute('aria-label', n === 1 ? t('Friends, 1 request waiting') : t('Friends, {n} requests waiting', { n }))
+  else item.removeAttribute('aria-label')
+}
+
+async function refreshClaimBadge() {
+  if (!state.me) return
+  try {
+    state.claims = await api('/me/claims')
+    showClaimBadge()
+  } catch {
+    // Not worth an error: the requests also show up in Friends.
   }
 }
 
@@ -445,7 +516,7 @@ async function renderHome(isCurrent = () => true) {
             <span class="menu-icon">${icons.matches}</span>
             <span class="last-match-copy">
               <strong>${esc(last.game.name)}</strong>
-              <small>${fmtDate(last.playedAt)} · ${t('{n} players', { n: last.players.length })}</small>
+              <small>${fmtDate(last.playedAt)} · ${playersLabel(last.players.length)}</small>
             </span>
             ${winner ? `<span class="winner-chip">${icons.trophy}${esc(playerName(winner))}</span>` : ''}
           </div>
@@ -490,7 +561,7 @@ async function confirmAndSendClaim(code) {
   const preview = await api(`/invites/${code}`)
   const question = t('Take over the matches of "{guest}"? {owner} will have to accept.',
     { guest: preview.guestName, owner: preview.ownerName })
-  if (!confirm(question)) return
+  if (!(await askConfirm(question, { okLabel: t('Send request') }))) return
   await sendClaim(code)
 }
 
@@ -621,6 +692,26 @@ function tags(label, values) {
   ` : ''
 }
 
+// Friends who already have the game in their library (null: the list could not be loaded).
+function friendsWithGame(owners) {
+  if (!owners) return ''
+  return `
+    <div class="owners">
+      <h2 class="section-title">${t('Friends who have it')}</h2>
+      ${owners.length === 0
+        ? `<p class="muted">${t('None of your friends has it yet.')}</p>`
+        : `<div class="owner-list">
+            ${owners.map(u => `
+              <span class="owner">
+                <span class="avatar small" aria-hidden="true">${esc(u.username.charAt(0).toUpperCase())}</span>
+                <span>${esc(u.username)}</span>
+              </span>
+            `).join('')}
+          </div>`}
+    </div>
+  `
+}
+
 // S'obri per damunt de la pàgina per no perdre els resultats de la cerca en tornar.
 async function openDetail(bggId) {
   closeDetail()
@@ -635,9 +726,13 @@ async function openDetail(bggId) {
   `
   document.body.appendChild(overlay)
 
-  let game
+  let game, owners
   try {
-    game = await api(`/bgg/games/${bggId}`)
+    // Which friends have it: if that part fails, the sheet still shows, just without the list.
+    ;[game, owners] = await Promise.all([
+      api(`/bgg/games/${bggId}`),
+      api(`/me/friends/with-game/${bggId}`).catch(() => null)
+    ])
   } catch (error) {
     if (id === detailId) $('#detail-body').innerHTML = `<p class="error-text">${esc(error.message)}</p>`
     return
@@ -660,12 +755,14 @@ async function openDetail(bggId) {
         : `<button class="btn primary" type="button" data-action="bgg-add"
             data-id="${game.id}" data-name="${esc(game.name)}">${t('Add to my library')}</button>`}
 
+      ${friendsWithGame(owners)}
+
       <div class="fact-grid">
         ${fact(t('Players'), players)}
         ${fact(t('Duration'), game.playingTime && `${game.playingTime} min`)}
         ${fact(t('Age'), game.minAge && `${game.minAge}+`)}
-        ${fact(t('Rating'), game.rating && `${game.rating} / 10`)}
-        ${fact(t('Difficulty'), game.weight && `${game.weight} / 5`)}
+        ${fact(t('Rating'), game.rating && `${Number(game.rating).toFixed(1)} / 10`)}
+        ${fact(t('Difficulty'), game.weight && `${Number(game.weight).toFixed(1)} / 5`)}
       </div>
 
       ${game.description ? `<h2 class="section-title">${t('Description')}</h2><p class="description">${esc(game.description)}</p>` : ''}
@@ -682,7 +779,21 @@ async function openDetail(bggId) {
 async function addGame(name, bggId = null) {
   const game = await api('/me/games', { method: 'POST', body: { name, bggId } })
   toast(t('"{name}" added to your library', { name: game.name }))
+
+  // Keep the search (text, results and scroll) so several games can be added in a row.
+  const query = $('#bgg-search')?.value ?? ''
+  const results = $('#bgg-results')?.innerHTML ?? ''
+  const scroll = window.scrollY
   await renderGames()
+  if (!$('#bgg-results')) return
+  $('#bgg-search').value = query
+  $('#bgg-results').innerHTML = results
+  if (game.bggId) {
+    $('#bgg-results').querySelectorAll(`[data-action="bgg-add"][data-id="${game.bggId}"]`).forEach(button => {
+      button.outerHTML = `<span class="chip">${t('You own it')}</span>`
+    })
+  }
+  window.scrollTo(0, scroll)
 }
 
 let bggSearchId = 0
@@ -728,7 +839,8 @@ async function runBggSearch(query) {
 
 async function deleteGame(id) {
   const game = state.games.find(g => g.id === id)
-  if (!confirm(t('Remove "{name}" from your library?', { name: game ? game.name : t('this game') }))) return
+  const question = t('Remove "{name}" from your library?', { name: game ? game.name : t('this game') })
+  if (!(await askConfirm(question, { okLabel: t('Remove'), danger: true }))) return
   await api(`/me/games/${id}`, { method: 'DELETE' })
   await renderGames()
 }
@@ -774,6 +886,18 @@ function drawMatches() {
 function matchCard(match) {
   const mine = match.createdBy && match.createdBy.id === state.me.id
   const addable = state.friends.filter(f => !match.players.some(p => p.user && p.user.id === f.id))
+  const actions = `
+    ${addable.length ? `
+      <select data-add-select aria-label="${t('Friend to add')}">
+        ${addable.map(f => `<option value="${f.id}">${esc(f.username)}</option>`).join('')}
+      </select>
+      <button class="btn small" type="button" data-action="match-add-player">${t('Add player')}</button>
+    ` : ''}
+    ${mine ? `
+      <button class="btn small" type="button" data-action="match-edit">${t('Edit result')}</button>
+      <button class="btn small danger" type="button" data-action="match-delete">${t('Delete')}</button>
+    ` : ''}
+  `
 
   return `
     <article class="card" data-match="${match.id}">
@@ -792,33 +916,22 @@ function matchCard(match) {
         `).join('')}
       </ol>
 
-      <div class="card-actions">
-        ${addable.length ? `
-          <select data-add-select aria-label="${t('Friend to add')}">
-            ${addable.map(f => `<option value="${f.id}">${esc(f.username)}</option>`).join('')}
-          </select>
-          <button class="btn small" type="button" data-action="match-add-player">${t('Add player')}</button>
-        ` : ''}
-        ${mine ? `
-          <button class="btn small" type="button" data-action="match-edit">${t('Edit result')}</button>
-          <button class="btn small danger" type="button" data-action="match-delete">${t('Delete')}</button>
-        ` : ''}
-      </div>
+      ${actions.trim() ? `<div class="card-actions">${actions}</div>` : ''}
     </article>
   `
 }
 
-// A player of the match form. key is 'u<id>' for a user and 'g<id>' for a guest.
-// Takes a match player ({ id, user, guest }) or just { user } / { guest }.
-function formPlayer({ id, user, guest }, score = '') {
+// A player of the match form. key is 'u<id>' for a user, 'g<id>' for a guest and 'd<id>' for a removed place.
+// Takes a match player ({ id, user, guest, userDeleted }) or just { user } / { guest }.
+function formPlayer({ id, user, guest, userDeleted }, score = '') {
   if (user) {
-    return { key: `u${user.id}`, userId: user.id, guestId: null, deletedGuest: false, username: user.username, isGuest: false, score }
+    return { key: `u${user.id}`, userId: user.id, guestId: null, keptId: null, username: user.username, isGuest: false, score }
   }
   if (guest) {
-    return { key: `g${guest.id}`, userId: null, guestId: guest.id, deletedGuest: false, username: guest.name, isGuest: true, score }
+    return { key: `g${guest.id}`, userId: null, guestId: guest.id, keptId: null, username: guest.name, isGuest: true, score }
   }
-  // A guest that was deleted after the match: it keeps its place, score and result. id is the match player's.
-  return { key: `d${id}`, userId: null, guestId: null, deletedGuest: true, username: t('Guest (deleted)'), isGuest: false, score }
+  // A guest or an account deleted after the match: the place keeps its score and result. id is the match player's.
+  return { key: `d${id}`, userId: null, guestId: null, keptId: id, username: removedName({ userDeleted }), isGuest: false, score }
 }
 
 function startMatchForm(match) {
@@ -977,7 +1090,7 @@ async function saveMatch() {
     players: f.players.map(p => ({
       userId: p.userId,
       guestId: p.guestId,
-      deletedGuest: p.deletedGuest || null,
+      keptPlayerId: p.keptId,
       score: p.score === '' ? null : Math.trunc(Number(p.score)),
       position: positions.get(p.key) ?? null
     }))
@@ -990,7 +1103,7 @@ async function saveMatch() {
 }
 
 async function deleteMatch(id) {
-  if (!confirm(t('Delete this match?'))) return
+  if (!(await askConfirm(t('Delete this match?'), { okLabel: t('Delete'), danger: true }))) return
   await api(`/matches/${id}`, { method: 'DELETE' })
   await renderMatches()
 }
@@ -1011,6 +1124,7 @@ async function renderFriends(isCurrent = () => true) {
   state.matches = matches
   state.guests = guests
   state.claims = claims
+  showClaimBadge()
   drawFriends()
 }
 
@@ -1265,7 +1379,8 @@ function drawAccount() {
       <form id="profile-form" class="form">
         <label class="field">
           <span>${t('Username')}</span>
-          <input name="username" value="${esc(me.username)}" minlength="3" maxlength="30" required />
+          <input name="username" value="${esc(me.username)}" autocapitalize="none" autocorrect="off"
+            spellcheck="false" minlength="3" maxlength="30" required />
         </label>
         <label class="field">
           <span>${t('Email')}</span>
@@ -1370,7 +1485,7 @@ function drawDeleteAccount() {
       <h1 class="page-title">${t('Delete account')}</h1>
 
       <div class="panel danger-zone">
-        <p class="hint">${t('This permanently deletes your account, your library and your friends. Your matches stay for the other players.')}</p>
+        <p class="hint">${t('This permanently deletes your account, your library and your friends. Your matches stay for the other players, with your results shown as a deleted player.')}</p>
         <form id="delete-form" class="form">
           <label class="field">
             <span>${t('Enter your password to confirm')}</span>
@@ -1388,8 +1503,8 @@ async function saveProfile(form) {
   state.me = await api('/me', {
     method: 'PUT',
     body: {
-      username: data.username,
-      email: data.email,
+      username: data.username.trim(),
+      email: data.email.trim(),
       description: data.description,
       currentPassword: data.currentPassword || null
     }
@@ -1578,7 +1693,7 @@ document.addEventListener('click', event => {
       case 'guest-delete': {
         const guest = state.guests.find(g => g.id === id)
         const warning = t('Delete the guest "{name}"? Their matches keep the points and the result, but they will show as "Guest (deleted)". This cannot be undone, and an account will not be able to claim them later.', { name: guest ? guest.name : '' })
-        if (!confirm(warning)) break
+        if (!(await askConfirm(warning, { okLabel: t('Delete'), danger: true }))) break
         await api(`/me/guests/${id}`, { method: 'DELETE' })
         await renderFriends()
         break
@@ -1589,7 +1704,7 @@ document.addEventListener('click', event => {
         await renderFriends()
         break
       case 'friend-remove':
-        if (!confirm(t('Remove this friend?'))) break
+        if (!(await askConfirm(t('Remove this friend?'), { okLabel: t('Remove'), danger: true }))) break
         await api(`/me/friends/${id}`, { method: 'DELETE' })
         state.openFriend = null
         await renderFriends()
@@ -1657,6 +1772,55 @@ document.addEventListener('input', event => {
   }
 })
 
+// While the keyboard is up, hide the bottom bar: it would sit on top of the keyboard and cover the form.
+// The keyboard shrinks the window, so compare with the full height for the current orientation.
+const fullHeights = {}
+function checkKeyboard() {
+  const orientation = screen.orientation?.type?.split('-')[0] ?? 'any'
+  fullHeights[orientation] = Math.max(fullHeights[orientation] ?? 0, window.innerHeight)
+  document.body.classList.toggle('keyboard-open', window.innerHeight < fullHeights[orientation] * 0.75)
+}
+window.addEventListener('resize', checkKeyboard)
+checkKeyboard()
+
+// ---------- Android back button ----------
+
+// Closes what is open, goes up one level, or leaves the app from Home.
+function handleBack() {
+  if (closeDialog) {
+    closeDialog(false)
+    return
+  }
+  if ($('#game-detail')) {
+    closeDetail()
+    return
+  }
+  if (!state.me) {
+    if (state.authMode !== 'login') {
+      state.authMode = 'login'
+      renderAuth()
+    } else {
+      CapApp.exitApp()
+    }
+    return
+  }
+  if (state.page === 'matches' && state.form) {
+    state.form = null
+    drawMatches()
+  } else if (state.page === 'profile' && state.userView) {
+    state.userView = USER_PARENT[state.userView] ?? null
+    drawProfile()
+  } else if (state.page !== 'home') {
+    state.form = null
+    state.userView = null
+    showPage('home')
+  } else {
+    CapApp.exitApp()
+    return
+  }
+  window.scrollTo(0, 0)
+}
+
 // ---------- Arrencada ----------
 
 async function boot() {
@@ -1676,6 +1840,9 @@ async function boot() {
 // Links that open the app: cardice://claim/<code> on the phone, or /claim/<code> in a browser.
 async function listenForLinks() {
   try {
+    await CapApp.addListener('backButton', handleBack)
+    // Back in the app after a while: new claim requests may be waiting.
+    await CapApp.addListener('resume', refreshClaimBadge)
     await CapApp.addListener('appUrlOpen', ({ url }) => handleClaimLink(url))
     const launch = await CapApp.getLaunchUrl()
     if (launch && launch.url) await handleClaimLink(launch.url)

@@ -109,6 +109,12 @@ public class MeController {
         return friendService.list(me);
     }
 
+    /** Friends who already have this game (by its BoardGameGeek id), for the game sheet. */
+    @GetMapping("/me/friends/with-game/{bggId}")
+    public List<UserDto> friendsWithGame(@RequestAttribute("currentUser") User me, @PathVariable Integer bggId) {
+        return friendService.withGame(me, bggId);
+    }
+
     @PostMapping("/me/friends/{userId}")
     public void addFriend(@RequestAttribute("currentUser") User me, @PathVariable Integer userId) {
         friendService.add(me, userId);

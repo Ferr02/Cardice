@@ -113,8 +113,11 @@ public final class Dtos {
     public record PlayerRequest(
             Integer userId,
             Integer guestId,
-            /** Keeps a place that belonged to a deleted guest (only when editing a match that has one). */
-            Boolean deletedGuest,
+            /**
+             * Keeps a place whose guest or account was deleted: the id of that match player. Only when editing
+             * a match that has one.
+             */
+            Integer keptPlayerId,
             @Min(value = -1000000, message = "Invalid score")
             @Max(value = 1000000, message = "Invalid score") Integer score,
             @Min(value = 1, message = "Invalid position")
@@ -176,9 +179,12 @@ public final class Dtos {
         }
     }
 
-    /** A user, a guest, or (both null and guestDeleted) a guest that was deleted afterwards. */
-    public record PlayerDto(Integer id, UserDto user, GuestDto guest, boolean guestDeleted, Integer score,
-                            Integer position) {
+    /**
+     * A user, a guest, or (both null) a place whose guest (guestDeleted) or account (userDeleted) was deleted
+     * afterwards.
+     */
+    public record PlayerDto(Integer id, UserDto user, GuestDto guest, boolean guestDeleted, boolean userDeleted,
+                            Integer score, Integer position) {
     }
 
     public record MatchDto(Integer id, Game game, LocalDate playedAt, UserDto createdBy, List<PlayerDto> players) {

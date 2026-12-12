@@ -25,8 +25,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -70,7 +72,7 @@ public class MatchService {
         match.setCreatedBy(me);
         match.setGame(findGame(req.gameId()));
         match.setPlayedAt(req.playedAt() != null ? req.playedAt() : LocalDate.now());
-        applyPlayers(match, req.players(), allowedUsers(me, Set.of()), me, 0);
+        applyPlayers(match, req.players(), allowedUsers(me, Set.of()), me);
         Match saved = matchRepository.save(match);
         notifyAdded(saved, me, saved.getPlayers().stream().map(MatchPlayer::getUser).filter(Objects::nonNull).toList());
         return toDto(saved);
@@ -91,8 +93,7 @@ public class MatchService {
         if (req.playedAt() != null) {
             match.setPlayedAt(req.playedAt());
         }
-        int deletedGuests = (int) match.getPlayers().stream().filter(MatchPlayer::isGuestDeleted).count();
-        applyPlayers(match, req.players(), allowedUsers(me, existing), me, deletedGuests);
+        applyPlayers(match, req.players(), allowedUsers(me, existing), me);
         Match saved = matchRepository.save(match);
         notifyAdded(saved, me, saved.getPlayers().stream().map(MatchPlayer::getUser).filter(Objects::nonNull)
                 .filter(u -> !existing.contains(u.getId())).toList());
@@ -157,33 +158,36 @@ public class MatchService {
         return allowed;
     }
 
-    private void applyPlayers(Match match, List<PlayerRequest> requests, Set<Integer> allowed, User owner,
-                              int keptDeletedGuests) {
+    private void applyPlayers(Match match, List<PlayerRequest> requests, Set<Integer> allowed, User owner) {
+        // Places whose guest or account was deleted: they can stay, but can't be created again.
+        Map<Integer, MatchPlayer> removed = new HashMap<>();
+        match.getPlayers().stream().filter(MatchPlayer::isRemoved).forEach(p -> removed.put(p.getId(), p));
+
         Set<String> seen = new HashSet<>();
         List<MatchPlayer> players = new ArrayList<>();
-        int deletedGuests = 0;
         for (PlayerRequest r : requests) {
-            boolean deleted = Boolean.TRUE.equals(r.deletedGuest());
-            int kinds = (r.userId() != null ? 1 : 0) + (r.guestId() != null ? 1 : 0) + (deleted ? 1 : 0);
+            boolean keep = r.keptPlayerId() != null;
+            int kinds = (r.userId() != null ? 1 : 0) + (r.guestId() != null ? 1 : 0) + (keep ? 1 : 0);
             if (kinds != 1) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Each player must be a user or a guest");
             }
-            if (deleted) {
-                // Only the deleted guests the match already had can stay: they can't be created again.
-                if (++deletedGuests > keptDeletedGuests) {
-                    throw new ApiException(HttpStatus.BAD_REQUEST, "This guest no longer exists");
+            String key = keep ? "k" + r.keptPlayerId() : r.userId() != null ? "u" + r.userId() : "g" + r.guestId();
+            if (!seen.add(key)) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "A player cannot appear twice");
+            }
+            if (keep) {
+                MatchPlayer old = removed.get(r.keptPlayerId());
+                if (old == null) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "This player no longer exists");
                 }
                 MatchPlayer kept = new MatchPlayer();
                 kept.setMatch(match);
-                kept.setGuestDeleted(true);
+                kept.setGuestDeleted(old.isGuestDeleted());
+                kept.setUserDeleted(old.isUserDeleted());
                 kept.setScore(r.score());
                 kept.setPosition(r.position());
                 players.add(kept);
                 continue;
-            }
-            String key = r.userId() != null ? "u" + r.userId() : "g" + r.guestId();
-            if (!seen.add(key)) {
-                throw new ApiException(HttpStatus.BAD_REQUEST, "A player cannot appear twice");
             }
             if (r.userId() != null && !allowed.contains(r.userId())) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "You can only add yourself and your friends");
@@ -237,7 +241,10 @@ public class MatchService {
         if (p.getUser() != null) {
             return p.getUser().getUsername();
         }
-        return p.getGuest() != null ? p.getGuest().getName() : "Guest (deleted)";
+        if (p.getGuest() != null) {
+            return p.getGuest().getName();
+        }
+        return p.isUserDeleted() ? "Deleted player" : "Guest (deleted)";
     }
 
     private MatchDto toDto(Match match) {
@@ -248,7 +255,7 @@ public class MatchService {
                 .map(p -> new PlayerDto(p.getId(),
                         p.getUser() == null ? null : UserDto.from(p.getUser()),
                         p.getGuest() == null ? null : GuestDto.from(p.getGuest()),
-                        p.isGuestDeleted(), p.getScore(), p.getPosition()))
+                        p.isGuestDeleted(), p.isUserDeleted(), p.getScore(), p.getPosition()))
                 .toList();
         UserDto creator = match.getCreatedBy() == null ? null : UserDto.from(match.getCreatedBy());
         return new MatchDto(match.getId(), match.getGame(), match.getPlayedAt(), creator, players);

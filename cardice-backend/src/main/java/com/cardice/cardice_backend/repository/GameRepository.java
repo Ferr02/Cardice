@@ -12,5 +12,6 @@ public interface GameRepository extends JpaRepository<Game, Integer> {
 
     Optional<Game> findByBggId(Integer bggId);
 
-    List<Game> findAllByOrderByNameAsc();
+    /** BoardGameGeek games only: own games are private to whoever added them. */
+    List<Game> findByBggIdIsNotNullOrderByNameAsc();
 }

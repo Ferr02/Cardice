@@ -26,6 +26,9 @@ public class MatchPlayer {
     /** True when this player was a guest that has since been deleted. The score and position stay. */
     private boolean guestDeleted;
 
+    /** True when this player was a user who has since deleted their account. The score and position stay. */
+    private boolean userDeleted;
+
     /** Classificació final (1 = guanyador). */
     private Integer position;
 
@@ -49,7 +52,12 @@ public class MatchPlayer {
     public void setGuest(Guest guest) { this.guest = guest; }
     public boolean isGuestDeleted() { return guestDeleted; }
     public void setGuestDeleted(boolean guestDeleted) { this.guestDeleted = guestDeleted; }
+    public boolean isUserDeleted() { return userDeleted; }
+    public void setUserDeleted(boolean userDeleted) { this.userDeleted = userDeleted; }
     public void setUser(User user) { this.user = user; }
+
+    /** A place that no longer belongs to anyone: a deleted guest or a deleted account. */
+    public boolean isRemoved() { return user == null && guest == null; }
 
     public Integer getPosition() { return position; }
     public void setPosition(Integer position) { this.position = position; }
