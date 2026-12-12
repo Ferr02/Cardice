@@ -1,40 +1,9 @@
-HELP.md
-target/
-.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
+# Prototip de Flutter, fora del projecte
+/cardice_app/
 
-### STS ###
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings
-.springBeans
-.sts4-cache
-
-### IntelliJ IDEA ###
-.idea
-*.iws
-*.iml
-*.ipr
-
-### NetBeans ###
-/nbproject/private/
-/nbbuild/
-/dist/
-/nbdist/
-/.nb-gradle/
-build/
-!**/src/main/**/build/
-!**/src/test/**/build/
-
-### VS Code ###
-.vscode/
-
-### Secrets ###
+# Fitxers privats
 secrets.properties
 firebase-service-account.json
-
-# Volcat de dades de BoardGameGeek (es importa a MySQL, no es puja)
-boardgames_ranks.csv
+google-services.json
+*.jks
+*.keystore
