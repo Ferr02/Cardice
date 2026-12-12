@@ -91,3 +91,11 @@ S'avisa quan t'afigen a una partida o com a amic. Cal un projecte de Firebase am
 3. Reinicia el backend i Vite, i torna a compilar l'app.
 
 Sense estos fitxers les notificacions queden apagades i la resta funciona igual.
+
+### Catàleg de jocs (CSV de BoardGameGeek)
+
+Deixa `boardgames_ranks.csv` (el volcat de BGG) a l'arrel del backend. La primera vegada que s'arrenca amb la
+taula `catalog_game` buida, s'importa en segon pla (uns 180.000 jocs). `GET /bgg/search?q=` el fa servir en lloc
+de l'API de BGG, així que no cal token ni hi ha límit de peticions. Les expansions no surten a la cerca. El CSV no
+té foto ni autor, i la fitxa només mostra nom, any i nota; amb `BGG_TOKEN` la fitxa completa es demana a BGG.
+Per tornar a importar, buida la taula `catalog_game` i reinicia. El fitxer no es puja a git.

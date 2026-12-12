@@ -1,5 +1,6 @@
 package com.cardice.cardice_backend.service;
 
+import com.cardice.cardice_backend.dto.Dtos.ChangePasswordRequest;
 import com.cardice.cardice_backend.dto.Dtos.MeDto;
 import com.cardice.cardice_backend.dto.Dtos.NotificationSettingsRequest;
 import com.cardice.cardice_backend.dto.Dtos.ProfileRequest;
@@ -12,6 +13,8 @@ import com.cardice.cardice_backend.model.User;
 import com.cardice.cardice_backend.repository.AuthTokenRepository;
 import com.cardice.cardice_backend.repository.DeviceTokenRepository;
 import com.cardice.cardice_backend.repository.FriendshipRepository;
+import com.cardice.cardice_backend.repository.GuestClaimRepository;
+import com.cardice.cardice_backend.repository.GuestRepository;
 import com.cardice.cardice_backend.repository.MatchRepository;
 import com.cardice.cardice_backend.repository.PasswordResetCodeRepository;
 import com.cardice.cardice_backend.repository.UserRepository;
@@ -37,11 +40,16 @@ public class UserService {
     private final PasswordResetCodeRepository codeRepository;
     private final FriendshipRepository friendshipRepository;
     private final MatchRepository matchRepository;
+    private final GuestRepository guestRepository;
+    private final GuestClaimRepository claimRepository;
 
     public UserService(UserRepository userRepository, FriendService friendService,
                        AuthTokenRepository tokenRepository, DeviceTokenRepository deviceRepository,
                        PasswordResetCodeRepository codeRepository, FriendshipRepository friendshipRepository,
-                       MatchRepository matchRepository) {
+                       MatchRepository matchRepository, GuestRepository guestRepository,
+                       GuestClaimRepository claimRepository) {
+        this.guestRepository = guestRepository;
+        this.claimRepository = claimRepository;
         this.userRepository = userRepository;
         this.friendService = friendService;
         this.tokenRepository = tokenRepository;
@@ -90,6 +98,24 @@ public class UserService {
         return MeDto.from(userRepository.save(me));
     }
 
+    /** Changes the password and signs out every other device; the one that asked stays signed in. */
+    @Transactional
+    public void changePassword(User current, ChangePasswordRequest req, String authorization) {
+        User me = managed(current);
+        requirePassword(me, req.currentPassword());
+        if (req.newPassword().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Password is too long");
+        }
+        me.setPassword(encoder.encode(req.newPassword()));
+        userRepository.save(me);
+        String token = AuthService.extractToken(authorization);
+        if (token != null) {
+            tokenRepository.deleteOthers(me, AuthService.hash(token));
+        } else {
+            tokenRepository.deleteByUser(me);
+        }
+    }
+
     @Transactional
     public MeDto updateNotifications(User current, NotificationSettingsRequest req) {
         User me = managed(current);
@@ -110,13 +136,18 @@ public class UserService {
         tokenRepository.deleteByUser(me);
         deviceRepository.deleteByUser(me);
         codeRepository.findByUser(me).ifPresent(codeRepository::delete);
+        claimRepository.deleteInvolving(me);
         friendshipRepository.deleteByUser(me);
         friendshipRepository.deleteByFriend(me);
         me.getGames().clear();
 
         for (Match match : matchRepository.findVisibleTo(me)) {
-            match.getPlayers().removeIf(p -> p.getUser().getId().equals(me.getId()));
-            if (match.getPlayers().isEmpty()) {
+            // The user leaves the match, and so do the guests they created.
+            match.getPlayers().removeIf(p ->
+                    (p.getUser() != null && p.getUser().getId().equals(me.getId()))
+                            || (p.getGuest() != null && p.getGuest().getOwner().getId().equals(me.getId())));
+            // A match with no registered user left is visible to nobody: drop it.
+            if (match.getPlayers().stream().noneMatch(p -> p.getUser() != null)) {
                 matchRepository.delete(match);
             } else {
                 if (match.getCreatedBy() != null && match.getCreatedBy().getId().equals(me.getId())) {
@@ -127,6 +158,7 @@ public class UserService {
         }
         // Everything that points at the user must be gone before the user itself is.
         matchRepository.flush();
+        guestRepository.deleteByOwner(me);
         userRepository.flush();
 
         userRepository.delete(me);

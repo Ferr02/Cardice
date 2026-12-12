@@ -16,8 +16,15 @@ public class MatchPlayer {
     @ManyToOne
     private Match match;
 
+    /** Either a registered user or a guest of the match creator. Exactly one of them is set. */
     @ManyToOne
     private User user;
+
+    @ManyToOne
+    private Guest guest;
+
+    /** True when this player was a guest that has since been deleted. The score and position stay. */
+    private boolean guestDeleted;
 
     /** Classificació final (1 = guanyador). */
     private Integer position;
@@ -38,6 +45,10 @@ public class MatchPlayer {
     public void setId(Integer id) { this.id = id; }
 
     public User getUser() { return user; }
+    public Guest getGuest() { return guest; }
+    public void setGuest(Guest guest) { this.guest = guest; }
+    public boolean isGuestDeleted() { return guestDeleted; }
+    public void setGuestDeleted(boolean guestDeleted) { this.guestDeleted = guestDeleted; }
     public void setUser(User user) { this.user = user; }
 
     public Integer getPosition() { return position; }

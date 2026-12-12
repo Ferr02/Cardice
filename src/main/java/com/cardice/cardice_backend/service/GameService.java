@@ -27,8 +27,11 @@ public class GameService {
     private final GameRepository gameRepository;
     private final UserRepository userRepository;
     private final BggService bggService;
+    private final CatalogService catalogService;
 
-    public GameService(GameRepository gameRepository, UserRepository userRepository, BggService bggService) {
+    public GameService(GameRepository gameRepository, UserRepository userRepository, BggService bggService,
+                       CatalogService catalogService) {
+        this.catalogService = catalogService;
         this.gameRepository = gameRepository;
         this.userRepository = userRepository;
         this.bggService = bggService;
@@ -89,13 +92,19 @@ public class GameService {
 
     private Game findOrCreateBggGame(Integer bggId) {
         return gameRepository.findByBggId(bggId).orElseGet(() -> {
-            BggResult known = bggService.findKnown(bggId).orElseThrow(() -> new ApiException(
+            BggResult known = bggService.findKnown(bggId)
+                    .or(() -> catalogService.find(bggId)
+                            .map(c -> new BggResult(c.getBggId(), c.getName(), c.getPublishedYear())))
+                    .orElseThrow(() -> new ApiException(
                     HttpStatus.BAD_REQUEST, "The game could not be verified. Please search for it again."));
             // Si ja existia un joc propi amb aquest nom, l'enllacem amb BGG en lloc de duplicar-lo.
             Game game = gameRepository.findFirstByNameIgnoreCase(known.name())
                     .filter(g -> g.getBggId() == null)
                     .orElseGet(() -> new Game(null, known.name()));
             game.setBggId(bggId);
+            if (game.getPublishYear() == null) {
+                game.setPublishYear(known.year());
+            }
             return gameRepository.save(game);
         });
     }

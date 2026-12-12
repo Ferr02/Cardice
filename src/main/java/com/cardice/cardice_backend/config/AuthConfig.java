@@ -33,7 +33,7 @@ public class AuthConfig implements WebMvcConfigurer {
             }
         }).addPathPatterns("/**")
                 .excludePathPatterns("/auth/register", "/auth/login",
-                        "/auth/forgot-password", "/auth/reset-password", "/error",
+                        "/auth/forgot-password", "/auth/reset-password", "/error", "/claim/**", "/invites/**",
                         "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**");
     }
 }

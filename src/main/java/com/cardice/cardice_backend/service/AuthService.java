@@ -117,7 +117,7 @@ public class AuthService {
         return token;
     }
 
-    private static String extractToken(String header) {
+    static String extractToken(String header) {
         if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             return null;
         }
@@ -125,7 +125,7 @@ public class AuthService {
         return token.isEmpty() ? null : token;
     }
 
-    private static String hash(String token) {
+    static String hash(String token) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(digest.digest(token.getBytes(StandardCharsets.UTF_8)));

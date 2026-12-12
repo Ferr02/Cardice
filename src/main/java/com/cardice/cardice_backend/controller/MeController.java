@@ -1,7 +1,10 @@
 package com.cardice.cardice_backend.controller;
 
+import com.cardice.cardice_backend.dto.Dtos.ChangePasswordRequest;
 import com.cardice.cardice_backend.dto.Dtos.DeleteAccountRequest;
 import com.cardice.cardice_backend.dto.Dtos.GameRequest;
+import com.cardice.cardice_backend.dto.Dtos.GuestDto;
+import com.cardice.cardice_backend.dto.Dtos.GuestRequest;
 import com.cardice.cardice_backend.dto.Dtos.MeDto;
 import com.cardice.cardice_backend.dto.Dtos.NotificationSettingsRequest;
 import com.cardice.cardice_backend.dto.Dtos.ProfileRequest;
@@ -10,6 +13,7 @@ import com.cardice.cardice_backend.model.Game;
 import com.cardice.cardice_backend.model.User;
 import com.cardice.cardice_backend.service.FriendService;
 import com.cardice.cardice_backend.service.GameService;
+import com.cardice.cardice_backend.service.GuestService;
 import com.cardice.cardice_backend.service.UserService;
 
 import jakarta.validation.Valid;
@@ -32,8 +36,11 @@ public class MeController {
     private final UserService userService;
     private final GameService gameService;
     private final FriendService friendService;
+    private final GuestService guestService;
 
-    public MeController(UserService userService, GameService gameService, FriendService friendService) {
+    public MeController(UserService userService, GameService gameService, FriendService friendService,
+                        GuestService guestService) {
+        this.guestService = guestService;
         this.userService = userService;
         this.gameService = gameService;
         this.friendService = friendService;
@@ -47,6 +54,13 @@ public class MeController {
     @PutMapping("/me")
     public MeDto updateMe(@RequestAttribute("currentUser") User me, @Valid @RequestBody ProfileRequest request) {
         return userService.updateProfile(me, request);
+    }
+
+    @PutMapping("/me/password")
+    public void changePassword(@RequestAttribute("currentUser") User me,
+                               @org.springframework.web.bind.annotation.RequestHeader(value = "Authorization", required = false) String authorization,
+                               @Valid @RequestBody ChangePasswordRequest request) {
+        userService.changePassword(me, request, authorization);
     }
 
     @PutMapping("/me/notifications")
@@ -73,6 +87,21 @@ public class MeController {
     @DeleteMapping("/me/games/{id}")
     public void removeGame(@RequestAttribute("currentUser") User me, @PathVariable Integer id) {
         gameService.removeFromCollection(me, id);
+    }
+
+    @GetMapping("/me/guests")
+    public List<GuestDto> guests(@RequestAttribute("currentUser") User me) {
+        return guestService.list(me);
+    }
+
+    @PostMapping("/me/guests")
+    public GuestDto addGuest(@RequestAttribute("currentUser") User me, @Valid @RequestBody GuestRequest request) {
+        return guestService.create(me, request.name());
+    }
+
+    @DeleteMapping("/me/guests/{id}")
+    public void removeGuest(@RequestAttribute("currentUser") User me, @PathVariable Integer id) {
+        guestService.delete(me, id);
     }
 
     @GetMapping("/me/friends")

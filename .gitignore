@@ -35,3 +35,6 @@ build/
 ### Secrets ###
 secrets.properties
 firebase-service-account.json
+
+# Volcat de dades de BoardGameGeek (es importa a MySQL, no es puja)
+boardgames_ranks.csv

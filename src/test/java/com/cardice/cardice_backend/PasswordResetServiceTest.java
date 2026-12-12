@@ -58,7 +58,7 @@ class PasswordResetServiceTest {
 
         ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
         verify(mail).send(eq("anna@example.com"), any(), text.capture());
-        String sent = text.getValue().replaceAll("(?s).*codi és: (\\d{6}).*", "$1");
+        String sent = text.getValue().replaceAll("(?s).*code is: (\\d{6}).*", "$1");
         ArgumentCaptor<PasswordResetCode> saved = ArgumentCaptor.forClass(PasswordResetCode.class);
         verify(codes).save(saved.capture());
         assertTrue(encoder.matches(sent, saved.getValue().getCodeHash()));

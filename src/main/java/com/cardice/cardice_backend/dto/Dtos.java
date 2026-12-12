@@ -1,6 +1,7 @@
 package com.cardice.cardice_backend.dto;
 
 import com.cardice.cardice_backend.model.Game;
+import com.cardice.cardice_backend.model.Guest;
 import com.cardice.cardice_backend.model.User;
 
 import jakarta.validation.Valid;
@@ -78,6 +79,12 @@ public final class Dtos {
             @NotNull(message = "Missing notification setting") Boolean friends) {
     }
 
+    public record ChangePasswordRequest(
+            @NotBlank(message = "Enter your current password") String currentPassword,
+            @NotBlank(message = "Password is required")
+            @Size(min = 6, max = 72, message = "Password must be between 6 and 72 characters") String newPassword) {
+    }
+
     public record DeleteAccountRequest(
             @NotBlank(message = "Enter your password") String password) {
     }
@@ -102,8 +109,12 @@ public final class Dtos {
                              List<String> categories, List<String> mechanics, List<String> publishers) {
     }
 
+    /** Each player is either a user (userId) or one of the creator's guests (guestId). */
     public record PlayerRequest(
-            @NotNull(message = "Player is missing") Integer userId,
+            Integer userId,
+            Integer guestId,
+            /** Keeps a place that belonged to a deleted guest (only when editing a match that has one). */
+            Boolean deletedGuest,
             @Min(value = -1000000, message = "Invalid score")
             @Max(value = 1000000, message = "Invalid score") Integer score,
             @Min(value = 1, message = "Invalid position")
@@ -140,7 +151,34 @@ public final class Dtos {
     public record AuthResponse(String token, MeDto user) {
     }
 
-    public record PlayerDto(Integer id, UserDto user, Integer score, Integer position) {
+    public record GuestRequest(
+            @NotBlank(message = "Guest name is required")
+            @Size(max = 30, message = "Guest name is too long") String name) {
+    }
+
+    public record InviteDto(String code, String url, java.time.Instant expiresAt) {
+    }
+
+    /** What anyone holding an invitation code can see before signing up. */
+    public record InvitePreviewDto(String guestName, String ownerName, long matches) {
+    }
+
+    public record ClaimRequest(@NotBlank(message = "Enter the invitation code") @Size(max = 200) String code) {
+    }
+
+    public record ClaimDto(Integer id, Integer guestId, String guestName, UserDto claimant,
+                           java.time.Instant createdAt) {
+    }
+
+    public record GuestDto(Integer id, String name) {
+        public static GuestDto from(Guest g) {
+            return new GuestDto(g.getId(), g.getName());
+        }
+    }
+
+    /** A user, a guest, or (both null and guestDeleted) a guest that was deleted afterwards. */
+    public record PlayerDto(Integer id, UserDto user, GuestDto guest, boolean guestDeleted, Integer score,
+                            Integer position) {
     }
 
     public record MatchDto(Integer id, Game game, LocalDate playedAt, UserDto createdBy, List<PlayerDto> players) {

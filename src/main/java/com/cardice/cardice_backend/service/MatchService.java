@@ -1,5 +1,6 @@
 package com.cardice.cardice_backend.service;
 
+import com.cardice.cardice_backend.dto.Dtos.GuestDto;
 import com.cardice.cardice_backend.dto.Dtos.MatchDto;
 import com.cardice.cardice_backend.dto.Dtos.MatchRequest;
 import com.cardice.cardice_backend.dto.Dtos.PlayerDto;
@@ -8,10 +9,12 @@ import com.cardice.cardice_backend.dto.Dtos.UserDto;
 import com.cardice.cardice_backend.exception.ApiException;
 import com.cardice.cardice_backend.exception.ResourceNotFoundException;
 import com.cardice.cardice_backend.model.Game;
+import com.cardice.cardice_backend.model.Guest;
 import com.cardice.cardice_backend.model.Match;
 import com.cardice.cardice_backend.model.MatchPlayer;
 import com.cardice.cardice_backend.model.User;
 import com.cardice.cardice_backend.repository.GameRepository;
+import com.cardice.cardice_backend.repository.GuestRepository;
 import com.cardice.cardice_backend.repository.MatchRepository;
 import com.cardice.cardice_backend.repository.UserRepository;
 
@@ -24,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -33,11 +37,14 @@ public class MatchService {
     private final GameRepository gameRepository;
     private final UserRepository userRepository;
     private final FriendService friendService;
+    private final GuestRepository guestRepository;
 
     private final PushService pushService;
 
     public MatchService(MatchRepository matchRepository, GameRepository gameRepository,
-                        UserRepository userRepository, FriendService friendService, PushService pushService) {
+                        UserRepository userRepository, FriendService friendService, PushService pushService,
+                        GuestRepository guestRepository) {
+        this.guestRepository = guestRepository;
         this.pushService = pushService;
         this.matchRepository = matchRepository;
         this.gameRepository = gameRepository;
@@ -63,9 +70,9 @@ public class MatchService {
         match.setCreatedBy(me);
         match.setGame(findGame(req.gameId()));
         match.setPlayedAt(req.playedAt() != null ? req.playedAt() : LocalDate.now());
-        applyPlayers(match, req.players(), allowedUsers(me, Set.of()));
+        applyPlayers(match, req.players(), allowedUsers(me, Set.of()), me, 0);
         Match saved = matchRepository.save(match);
-        notifyAdded(saved, me, saved.getPlayers().stream().map(MatchPlayer::getUser).toList());
+        notifyAdded(saved, me, saved.getPlayers().stream().map(MatchPlayer::getUser).filter(Objects::nonNull).toList());
         return toDto(saved);
     }
 
@@ -77,15 +84,17 @@ public class MatchService {
         requireCreator(match, me);
 
         Set<Integer> existing = new HashSet<>();
-        match.getPlayers().forEach(p -> existing.add(p.getUser().getId()));
+        match.getPlayers().stream().map(MatchPlayer::getUser).filter(Objects::nonNull)
+                .forEach(u -> existing.add(u.getId()));
 
         match.setGame(findGame(req.gameId()));
         if (req.playedAt() != null) {
             match.setPlayedAt(req.playedAt());
         }
-        applyPlayers(match, req.players(), allowedUsers(me, existing));
+        int deletedGuests = (int) match.getPlayers().stream().filter(MatchPlayer::isGuestDeleted).count();
+        applyPlayers(match, req.players(), allowedUsers(me, existing), me, deletedGuests);
         Match saved = matchRepository.save(match);
-        notifyAdded(saved, me, saved.getPlayers().stream().map(MatchPlayer::getUser)
+        notifyAdded(saved, me, saved.getPlayers().stream().map(MatchPlayer::getUser).filter(Objects::nonNull)
                 .filter(u -> !existing.contains(u.getId())).toList());
         return toDto(saved);
     }
@@ -104,15 +113,18 @@ public class MatchService {
         User me = managed(current);
         Match match = findVisible(id, me);
 
+        if (req.userId() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Pick a user to add");
+        }
         if (!allowedUsers(me, Set.of()).contains(req.userId())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "You can only add your friends");
         }
-        boolean present = match.getPlayers().stream().anyMatch(p -> p.getUser().getId().equals(req.userId()));
+        boolean present = match.getPlayers().stream().anyMatch(p -> p.getUser() != null && p.getUser().getId().equals(req.userId()));
         if (present) {
             throw new ApiException(HttpStatus.CONFLICT, "This player is already in the match");
         }
 
-        MatchPlayer player = newPlayer(match, req);
+        MatchPlayer player = newPlayer(match, req, me);
         match.getPlayers().add(player);
         Match saved = matchRepository.save(match);
         notifyAdded(saved, me, List.of(player.getUser()));
@@ -145,28 +157,56 @@ public class MatchService {
         return allowed;
     }
 
-    private void applyPlayers(Match match, List<PlayerRequest> requests, Set<Integer> allowed) {
-        Set<Integer> seen = new HashSet<>();
+    private void applyPlayers(Match match, List<PlayerRequest> requests, Set<Integer> allowed, User owner,
+                              int keptDeletedGuests) {
+        Set<String> seen = new HashSet<>();
         List<MatchPlayer> players = new ArrayList<>();
+        int deletedGuests = 0;
         for (PlayerRequest r : requests) {
-            if (!seen.add(r.userId())) {
+            boolean deleted = Boolean.TRUE.equals(r.deletedGuest());
+            int kinds = (r.userId() != null ? 1 : 0) + (r.guestId() != null ? 1 : 0) + (deleted ? 1 : 0);
+            if (kinds != 1) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Each player must be a user or a guest");
+            }
+            if (deleted) {
+                // Only the deleted guests the match already had can stay: they can't be created again.
+                if (++deletedGuests > keptDeletedGuests) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "This guest no longer exists");
+                }
+                MatchPlayer kept = new MatchPlayer();
+                kept.setMatch(match);
+                kept.setGuestDeleted(true);
+                kept.setScore(r.score());
+                kept.setPosition(r.position());
+                players.add(kept);
+                continue;
+            }
+            String key = r.userId() != null ? "u" + r.userId() : "g" + r.guestId();
+            if (!seen.add(key)) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "A player cannot appear twice");
             }
-            if (!allowed.contains(r.userId())) {
+            if (r.userId() != null && !allowed.contains(r.userId())) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "You can only add yourself and your friends");
             }
-            players.add(newPlayer(match, r));
+            players.add(newPlayer(match, r, owner));
         }
         match.getPlayers().clear();
         match.getPlayers().addAll(players);
     }
 
-    private MatchPlayer newPlayer(Match match, PlayerRequest r) {
-        User user = userRepository.findById(r.userId())
-                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The player does not exist"));
+    private MatchPlayer newPlayer(Match match, PlayerRequest r, User owner) {
         MatchPlayer player = new MatchPlayer();
         player.setMatch(match);
-        player.setUser(user);
+        if (r.guestId() != null) {
+            // A guest can only be put in a match by whoever created that guest.
+            Guest guest = guestRepository.findByIdAndOwner(r.guestId(), owner)
+                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "You can only add your own guests"));
+            player.setGuest(guest);
+        } else {
+            User user = userRepository.findById(r.userId())
+                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The player does not exist"));
+            player.setUser(user);
+        }
         player.setScore(r.score());
         player.setPosition(r.position());
         return player;
@@ -174,7 +214,7 @@ public class MatchService {
 
     private boolean canView(Match match, User me) {
         boolean creator = match.getCreatedBy() != null && match.getCreatedBy().getId().equals(me.getId());
-        return creator || match.getPlayers().stream().anyMatch(p -> p.getUser().getId().equals(me.getId()));
+        return creator || match.getPlayers().stream().anyMatch(p -> p.getUser() != null && p.getUser().getId().equals(me.getId()));
     }
 
     private Match findVisible(Integer id, User me) {
@@ -193,12 +233,22 @@ public class MatchService {
         }
     }
 
+    private static String displayName(MatchPlayer p) {
+        if (p.getUser() != null) {
+            return p.getUser().getUsername();
+        }
+        return p.getGuest() != null ? p.getGuest().getName() : "Guest (deleted)";
+    }
+
     private MatchDto toDto(Match match) {
         List<PlayerDto> players = match.getPlayers().stream()
                 .sorted(Comparator
                         .comparing((MatchPlayer p) -> p.getPosition() == null ? Integer.MAX_VALUE : p.getPosition())
-                        .thenComparing(p -> p.getUser().getUsername().toLowerCase()))
-                .map(p -> new PlayerDto(p.getId(), UserDto.from(p.getUser()), p.getScore(), p.getPosition()))
+                        .thenComparing(p -> displayName(p).toLowerCase()))
+                .map(p -> new PlayerDto(p.getId(),
+                        p.getUser() == null ? null : UserDto.from(p.getUser()),
+                        p.getGuest() == null ? null : GuestDto.from(p.getGuest()),
+                        p.isGuestDeleted(), p.getScore(), p.getPosition()))
                 .toList();
         UserDto creator = match.getCreatedBy() == null ? null : UserDto.from(match.getCreatedBy());
         return new MatchDto(match.getId(), match.getGame(), match.getPlayedAt(), creator, players);

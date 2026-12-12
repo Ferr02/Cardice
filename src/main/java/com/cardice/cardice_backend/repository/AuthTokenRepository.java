@@ -13,4 +13,10 @@ public interface AuthTokenRepository extends JpaRepository<AuthToken, Integer> {
     void deleteByTokenHash(String tokenHash);
 
     void deleteByUser(User user);
+
+    /** Signs out every device except the one with this token. */
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true)
+    @org.springframework.data.jpa.repository.Query("delete from AuthToken t where t.user = :user and t.tokenHash <> :keep")
+    void deleteOthers(@org.springframework.data.repository.query.Param("user") User user,
+                      @org.springframework.data.repository.query.Param("keep") String keepHash);
 }
